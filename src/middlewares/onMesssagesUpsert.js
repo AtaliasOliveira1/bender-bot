@@ -18,10 +18,6 @@ import { loadCommonFunctions } from "../utils/loadCommonFunctions.js";
 import { errorLog, infoLog } from "../utils/logger.js";
 import { customMiddleware } from "./customMiddleware.js";
 import { messageHandler } from "./messageHandler.js";
-import { recordMessageEnvelope } from "../utils/messageEnvelopeRegistry.js";
-import { hasPaymentMessage } from "../utils/paymentMessage.js";
-import { handleAfkReferences } from "./afkHandler.js";
-import { onGroupParticipantsUpdate } from "./onGroupParticipantsUpdate.js";
 
 export async function onMessagesUpsert({ socket, messages, startProcess }) {
   if (!messages.length) {
@@ -45,10 +41,6 @@ export async function onMessagesUpsert({ socket, messages, startProcess }) {
       }
 
       const timestamp = webMessage.messageTimestamp;
-
-      // Registra o envelope (id -> autor/estado) de TODA mensagem de grupo,
-      // para corroborar marcações de pagamento e impedir forja (banir inocente).
-      recordMessageEnvelope(webMessage, hasPaymentMessage(webMessage));
 
       if (webMessage?.message) {
         messageHandler(socket, webMessage);
@@ -115,8 +107,6 @@ export async function onMessagesUpsert({ socket, messages, startProcess }) {
         type: "message",
         commonFunctions,
       });
-
-      await handleAfkReferences({ webMessage, commonFunctions });
 
       await dynamicCommand(commonFunctions, startProcess);
     } catch (error) {

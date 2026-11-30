@@ -4,6 +4,7 @@ import path from "node:path";
 import { PREFIX, TEMP_DIR } from "../../../config.js";
 import { imageAI } from "../../../services/spider-x-api.js";
 import { getBuffer, getRandomName } from "../../../utils/index.js";
+import { errorLog } from "../../../utils/logger.js";
 
 export default {
   name: "ia-sticker",
@@ -44,10 +45,10 @@ export default {
 
       execChild(cmd, async (error, _, stderr) => {
         if (error) {
-          console.error("FFmpeg error:", error);
+          errorLog(`[ia-sticker] FFmpeg error: ${error}`);
           await sendErrorReply(
             `Houve um erro ao processar a imagem. Tente novamente mais tarde!
-            
+
 Detalhes: ${stderr}`
           );
         } else {

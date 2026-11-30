@@ -59,6 +59,10 @@ export function warningLog(message) {
   console.log("\x1b[33m[BENDER BOT | WARNING]\x1b[0m", message);
 }
 
+export function commandLog(message) {
+  console.log("\x1b[35m[BENDER BOT | COMMAND]\x1b[0m", message);
+}
+
 export function bannerLog() {
   console.log(`\x1b[36m🤖 Bender Bot - Versão: \x1b[0m${pkg.version}\n`);
 }

@@ -32,13 +32,16 @@ import {
   processAnimatedSticker,
   processStaticSticker,
 } from "../../services/sticker.js";
-import { temAluguelAtivo } from "../../utils/aluguel.js";
-import { isActiveAntiFigurinhaGroup } from "../../utils/database.js";
 import {
   getRandomName,
   getUserName,
   removeFileIfExists,
 } from "../../utils/index.js";
+import { errorLog } from "../../utils/logger.js";
+import {
+  getStickerAuthor,
+  addPendingStickerAuthorRegistration,
+} from "../../utils/database.js";
 import stickerCommand from "./sticker.js";
 
 // Limite de segurança (CPU do bot e tamanho da figurinha animada).
@@ -146,16 +149,22 @@ Use só ${PREFIX}stickeraudio na legenda se a imagem responder a um áudio. Tamb
       downloadVideo,
       sendWaitReact,
       sendSuccessReact,
+      sendReply,
+      isGroup,
+      getGroupName,
     } = params;
 
-    if (!temAluguelAtivo(remoteJid)) {
-      return; // Sem aluguel ativo: bloqueia silenciosamente
-    }
+    const userId = userLid.replace(/:[0-9][0-9]|:[0-9]/g, "");
+    const existingAuthor = getStickerAuthor(userId);
 
-    if (isActiveAntiFigurinhaGroup(remoteJid)) {
-      throw new WarningError(
-        "O recurso de anti-figurinha está ativo neste grupo! Não é possível criar figurinhas.",
+    if (!existingAuthor) {
+      await sendReply(
+        `Opa! É sua primeira vez criando figurinha por aqui. Como você quer assinar suas figurinhas? Responda com 1 para usar seu nome do WhatsApp ou digite o nome/apelido que quer usar como autor:`
       );
+
+      addPendingStickerAuthorRegistration(userId, remoteJid);
+
+      return;
     }
 
     const search = (fullArgs || "").trim();
@@ -165,9 +174,23 @@ Use só ${PREFIX}stickeraudio na legenda se a imagem responder a um áudio. Tamb
       throw new InvalidParameterError("Envie uma imagem sem visualização única.");
     }
 
+    // Busca nome do grupo se disponível
+    let groupName = "";
+    if (isGroup && typeof getGroupName === "function") {
+      try {
+        groupName = (await getGroupName()) || "";
+      } catch (_) {
+        groupName = "";
+      }
+    }
+
+    const username = getUserName(webMessage, userLid);
+
     const getMetadata = () => ({
-      username: getUserName(webMessage, userLid),
-      botName: `${BOT_EMOJI} ${BOT_NAME}`.trim(),
+      username: isGroup && groupName
+        ? `⚙️ Criada por: ${username}\n🪀 Grupo: ${groupName}\n💚 By`
+        : `⚙️ Criada por: ${username}\n💚 By`,
+      botName: BOT_NAME,
     });
 
     /**
@@ -325,14 +348,13 @@ Use só ${PREFIX}stickeraudio na legenda se a imagem responder a um áudio. Tamb
         }
 
         if (process.env.DEBUG_AUDIO_STICKER === "1") {
-          console.log(
-            "[AUDIO-STICKER] perfil",
-            JSON.stringify({
+          errorLog(
+            `[AUDIO-STICKER] perfil ${JSON.stringify({
               profile: STICKER_PROFILES[profileIndex],
               limitBytes: ANIMATED_STICKER_MAX_BYTES,
               stickerBytes: (await stat(stickerPath)).size,
               audioBytes: audioBuffer.length,
-            }),
+            })}`
           );
         }
 

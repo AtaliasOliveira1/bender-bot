@@ -14,9 +14,6 @@ const __dirname = path.dirname(__filename);
 
 const databasePath = path.resolve(__dirname, "..", "..", "database");
 
-const AFK_GROUPS_FILE = "afk-groups";
-const ANTI_LINK_GROUPS_FILE = "anti-link-groups";
-const AUTO_RESPONDER_FILE = "auto-responder";
 const AUTO_STICKER_GROUPS_FILE = "auto-sticker-groups";
 const CONFIG_FILE = "config";
 const INACTIVE_GROUPS_FILE = "inactive-groups";
@@ -25,10 +22,10 @@ const ONLY_ADMINS_FILE = "only-admins";
 const PREFIX_GROUPS_FILE = "prefix-groups";
 const STICKER_AUTHORS_FILE = "sticker-authors";
 const STICKER_AUTHORS_PENDING_FILE = "sticker-authors-pending";
-const AUTO_RESPONDER_FILE = "auto-responder";
-const AUTO_RESPONDER_GROUPS_FILE = "auto-responder-groups";
 const EXIT_GROUPS_FILE = "exit-groups";
 const ANTI_LINK_GROUPS_FILE = "anti-link-groups";
+const GROUP_RESTRICTIONS_FILE = "group-restrictions";
+const RESTRICTED_MESSAGES_FILE = "restricted-messages";
 
 
 function createIfNotExists(fullPath, formatIfNotExists = []) {
@@ -51,48 +48,6 @@ function writeJSON(jsonFile, data, formatIfNotExists = []) {
   createIfNotExists(fullPath, formatIfNotExists);
 
   fs.writeFileSync(fullPath, JSON.stringify(data, null, 2), "utf8");
-}
-
-export function setAfkMember(groupId, memberId, reason) {
-  const afkGroups = readJSON(AFK_GROUPS_FILE, {});
-
-  if (!afkGroups[groupId]) {
-    afkGroups[groupId] = {};
-  }
-
-  afkGroups[groupId][memberId] = reason.trim();
-
-  writeJSON(AFK_GROUPS_FILE, afkGroups, {});
-}
-
-export function getAfkReason(groupId, memberId) {
-  const afkGroups = readJSON(AFK_GROUPS_FILE, {});
-
-  return afkGroups[groupId]?.[memberId] || null;
-}
-
-export function listAfkMembers(groupId) {
-  const afkGroups = readJSON(AFK_GROUPS_FILE, {});
-
-  return { ...(afkGroups[groupId] || {}) };
-}
-
-export function removeAfkMember(groupId, memberId) {
-  const afkGroups = readJSON(AFK_GROUPS_FILE, {});
-
-  if (!afkGroups[groupId]?.[memberId]) {
-    return false;
-  }
-
-  delete afkGroups[groupId][memberId];
-
-  if (!Object.keys(afkGroups[groupId]).length) {
-    delete afkGroups[groupId];
-  }
-
-  writeJSON(AFK_GROUPS_FILE, afkGroups, {});
-
-  return true;
 }
 
 export function activateExitGroup(groupId) {
@@ -165,24 +120,6 @@ export function isActiveGroup(groupId) {
   const inactiveGroups = readJSON(filename);
 
   return !inactiveGroups.includes(groupId);
-}
-
-export function getAutoResponderResponse(match) {
-  const filename = AUTO_RESPONDER_FILE;
-
-  const responses = readJSON(filename);
-
-  const matchUpperCase = match.toLocaleUpperCase();
-
-  const data = responses.find(
-    (response) => response.match.toLocaleUpperCase() === matchUpperCase
-  );
-
-  if (!data) {
-    return null;
-  }
-
-  return data.answer;
 }
 
 export function activateAntiLinkGroup(groupId) {
@@ -398,58 +335,6 @@ export function getPrefix(groupJid) {
   return prefixGroups[groupJid] || PREFIX;
 }
 
-export function listAutoResponderItems() {
-  const filename = AUTO_RESPONDER_FILE;
-  const responses = readJSON(filename, []);
-
-  return responses.map((item, index) => ({
-    key: index + 1,
-    match: item.match,
-    answer: item.answer,
-  }));
-}
-
-export function addAutoResponderItem(match, answer) {
-  const filename = AUTO_RESPONDER_FILE;
-  const responses = readJSON(filename, []);
-
-  const matchUpperCase = match.toLocaleUpperCase();
-
-  const existingItem = responses.find(
-    (response) => response.match.toLocaleUpperCase() === matchUpperCase
-  );
-
-  if (existingItem) {
-    return false;
-  }
-
-  responses.push({
-    match: match.trim(),
-    answer: answer.trim(),
-  });
-
-  writeJSON(filename, responses, []);
-
-  return true;
-}
-
-export function removeAutoResponderItemByKey(key) {
-  const filename = AUTO_RESPONDER_FILE;
-  const responses = readJSON(filename, []);
-
-  const index = key - 1;
-
-  if (index < 0 || index >= responses.length) {
-    return false;
-  }
-
-  responses.splice(index, 1);
-
-  writeJSON(filename, responses, []);
-
-  return true;
-}
-
 export function setSpiderApiToken(token) {
   const filename = CONFIG_FILE;
 
@@ -516,100 +401,4 @@ export function removePendingStickerAuthorRegistration(userId) {
   writeJSON(filename, pending, {});
 
   return true;
-}
-
-export function activateWeekdayGroup(groupId) {
-  const filename = WEEKDAY_GROUPS_FILE;
-  const weekdayGroups = readJSON(filename, []);
-
-  if (!weekdayGroups.includes(groupId)) {
-    weekdayGroups.push(groupId);
-  }
-
-  writeJSON(filename, weekdayGroups);
-}
-
-export function deactivateWeekdayGroup(groupId) {
-  const filename = WEEKDAY_GROUPS_FILE;
-  const weekdayGroups = readJSON(filename, []);
-
-  const index = weekdayGroups.indexOf(groupId);
-
-  if (index === -1) {
-    return;
-  }
-
-  weekdayGroups.splice(index, 1);
-
-  writeJSON(filename, weekdayGroups);
-}
-
-export function isActiveWeekdayGroup(groupId) {
-  const filename = WEEKDAY_GROUPS_FILE;
-  const weekdayGroups = readJSON(filename, []);
-
-  return weekdayGroups.includes(groupId);
-}
-
-export function setGroupOriginalName(groupId, originalName) {
-  const filename = GROUP_ORIGINAL_NAMES_FILE;
-  const originalNames = readJSON(filename, {});
-
-  originalNames[groupId] = originalName;
-
-  writeJSON(filename, originalNames, {});
-}
-
-export function getGroupOriginalName(groupId) {
-  const filename = GROUP_ORIGINAL_NAMES_FILE;
-  const originalNames = readJSON(filename, {});
-
-  return originalNames[groupId] || null;
-}
-
-export function removeGroupOriginalName(groupId) {
-  const filename = GROUP_ORIGINAL_NAMES_FILE;
-  const originalNames = readJSON(filename, {});
-
-  if (!originalNames[groupId]) {
-    return false;
-  }
-
-  delete originalNames[groupId];
-
-  writeJSON(filename, originalNames, {});
-
-  return true;
-}
-
-export function getGroupNameLastUpdateDate() {
-  const filename = GROUP_NAME_LAST_UPDATE_FILE;
-  const lastUpdate = readJSON(filename, {});
-
-  return lastUpdate.date || null;
-}
-
-export function setGroupNameLastUpdateDate() {
-  const filename = GROUP_NAME_LAST_UPDATE_FILE;
-  const lastUpdate = readJSON(filename, {});
-
-  const today = new Date();
-  const todayStr = `${today.getFullYear()}-${today.getMonth() + 1}-${today.getDate()}`;
-
-  lastUpdate.date = todayStr;
-
-  writeJSON(filename, lastUpdate, {});
-}
-
-export function hasGroupNameUpdatedToday() {
-  const lastUpdateDate = getGroupNameLastUpdateDate();
-
-  if (!lastUpdateDate) {
-    return false;
-  }
-
-  const today = new Date();
-  const todayStr = `${today.getFullYear()}-${today.getMonth() + 1}-${today.getDate()}`;
-
-  return lastUpdateDate === todayStr;
 }

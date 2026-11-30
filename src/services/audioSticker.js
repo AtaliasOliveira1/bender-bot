@@ -19,6 +19,7 @@ import * as Baileys from "baileys";
 import { TEMP_DIR } from "../config.js";
 import { AudioStickerUploadTooLargeError } from "../errors/index.js";
 import { getRandomName, removeFileIfExists } from "../utils/index.js";
+import { errorLog } from "../utils/logger.js";
 
 const runFile = promisify(execFile);
 
@@ -344,9 +345,8 @@ export async function sendAudioSticker(socket, jid, sticker, audio, options = {}
   }
 
   if (DEBUG) {
-    console.log(
-      "[AUDIO-STICKER]",
-      JSON.stringify({
+    errorLog(
+      `[AUDIO-STICKER] ${JSON.stringify({
         audioMimetype: audioMessage.mimetype,
         audioSeconds: audioMessage.seconds,
         audioBytes: Number(audioMessage.fileLength),
@@ -354,7 +354,7 @@ export async function sendAudioSticker(socket, jid, sticker, audio, options = {}
         waveform: audioMessage.waveform?.length ?? 0,
         stickerMimetype: stickerMessage.mimetype,
         stickerBytes: Number(stickerMessage.fileLength),
-      }),
+      })}`
     );
   }
 

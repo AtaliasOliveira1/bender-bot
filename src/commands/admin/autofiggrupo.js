@@ -6,10 +6,10 @@
 import { PREFIX } from "../../config.js";
 import { InvalidParameterError } from "../../errors/index.js";
 import {
-  disableAutoStickerForGroup,
-  enableAutoStickerForGroup,
-  isAutoStickerEnabledForGroup,
-} from "../../utils/autoStickerConfig.js";
+  activateAutoStickerGroup,
+  deactivateAutoStickerGroup,
+  isActiveAutoStickerGroup,
+} from "../../utils/database.js";
 
 export default {
   name: "autofiggrupo",
@@ -24,7 +24,7 @@ export default {
     const action = args[0];
 
     if (!action) {
-      const isEnabled = isAutoStickerEnabledForGroup(remoteJid);
+      const isEnabled = isActiveAutoStickerGroup(remoteJid);
       const status = isEnabled ? "✅ Ativado" : "❌ Desativado";
       await sendReply(`📊 Status do autofig neste grupo: ${status}\n\nUse ${PREFIX}autofiggrupo on para ativar ou off para desativar`);
       return;
@@ -32,19 +32,13 @@ export default {
 
     switch (action.toLowerCase()) {
       case "on":
-        if (enableAutoStickerForGroup(remoteJid)) {
-          await sendReply("✅ Autofig ativado neste grupo!");
-        } else {
-          await sendReply("❌ Erro ao ativar autofig neste grupo.");
-        }
+        activateAutoStickerGroup(remoteJid);
+        await sendReply("✅ Autofig ativado neste grupo!");
         break;
 
       case "off":
-        if (disableAutoStickerForGroup(remoteJid)) {
-          await sendReply("✅ Autofig desativado neste grupo!");
-        } else {
-          await sendReply("❌ Erro ao desativar autofig neste grupo.");
-        }
+        deactivateAutoStickerGroup(remoteJid);
+        await sendReply("✅ Autofig desativado neste grupo!");
         break;
 
       default:

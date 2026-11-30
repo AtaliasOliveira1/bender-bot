@@ -19,6 +19,7 @@ import {
   removePendingStickerAuthorRegistration,
 } from "../utils/database.js";
 import { getUserName } from "../utils/index.js";
+import { errorLog } from "../utils/logger.js";
 
 export async function customMiddleware({
   socket,
@@ -28,33 +29,39 @@ export async function customMiddleware({
   action,
   data,
 }) {
-  // Processar registro de autor de figurinha
-  if (type === "message" && commonFunctions) {
-    const { fullMessage, remoteJid, userLid, sendReply } = commonFunctions;
+  try {
+    // Processar registro de autor de figurinha
+    if (type === "message" && commonFunctions) {
+      const { fullMessage, remoteJid, userLid, sendReply } = commonFunctions;
 
-    const userId = userLid.replace(/:[0-9][0-9]|:[0-9]/g, "");
-    const pendingRegistration = getPendingStickerAuthorRegistration(userId);
+      if (!userLid) return;
 
-    if (pendingRegistration && pendingRegistration.remoteJid === remoteJid) {
-      let authorName = null;
+      const userId = userLid.replace(/:[0-9][0-9]|:[0-9]/g, "");
+      const pendingRegistration = getPendingStickerAuthorRegistration(userId);
 
-      if (fullMessage.trim() === "1") {
-        authorName = getUserName(webMessage, userLid);
-      } else {
-        authorName = fullMessage.trim();
-      }
+      if (pendingRegistration && pendingRegistration.remoteJid === remoteJid) {
+        let authorName = null;
 
-      if (authorName) {
-        setStickerAuthor(userId, authorName);
-        removePendingStickerAuthorRegistration(userId);
+        if (fullMessage.trim() === "1") {
+          authorName = getUserName(webMessage, userLid);
+        } else {
+          authorName = fullMessage.trim();
+        }
 
-        await sendReply(
-          `✅ Registro concluído! Suas figurinhas agora serão assinadas como: ${authorName}`
-        );
+        if (authorName) {
+          setStickerAuthor(userId, authorName);
+          removePendingStickerAuthorRegistration(userId);
+
+          await sendReply(
+            `✅ Registro concluído! Suas figurinhas agora serão assinadas como: ${authorName}`
+          );
+        }
       }
     }
-  }
 
-  // Adicione sua lógica customizada aqui
-  // Este arquivo é SEU - modifique à vontade!
+    // Adicione sua lógica customizada aqui
+    // Este arquivo é SEU - modifique à vontade!
+  } catch (error) {
+    errorLog(`Erro no customMiddleware: ${error.message}`);
+  }
 }

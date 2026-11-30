@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { BOT_EMOJI, BOT_NAME, TEMP_DIR } from "../config.js";
 import { getRandomName, getRandomNumber, getUserName } from "../utils/index.js";
+import { errorLog } from "../utils/logger.js";
 
 // Garante que a pasta temporária existe antes de qualquer operação de escrita.
 function ensureTempDir() {
@@ -80,7 +81,7 @@ export async function addStickerMetadata(media, metadata) {
   try {
     await img.load(tmpFileIn);
   } catch (loadError) {
-    console.error("[addStickerMetadata] Falha ao carregar webp:", loadError.message);
+    errorLog(`[addStickerMetadata] Falha ao carregar webp: ${loadError.message}`);
     if (fs.existsSync(tmpFileIn)) {
       await fs.promises.unlink(tmpFileIn);
     }
@@ -93,7 +94,7 @@ export async function addStickerMetadata(media, metadata) {
   try {
     await img.save(tmpFileOut);
   } catch (saveError) {
-    console.error("[addStickerMetadata] Falha ao salvar webp:", saveError.message);
+    errorLog(`[addStickerMetadata] Falha ao salvar webp: ${saveError.message}`);
     throw new Error(`Erro ao salvar imagem webp com metadata: ${saveError.message}`);
   }
 
@@ -124,9 +125,9 @@ export async function processStaticSticker(inputPath, metadata) {
     exec(cmd, async (error, stdout, stderr) => {
       try {
         if (error) {
-          console.error("[processStaticSticker] Comando:", cmd);
-          console.error("[processStaticSticker] FFmpeg error:", error.message);
-          console.error("[processStaticSticker] FFmpeg stderr:", stderr);
+          errorLog(`[processStaticSticker] Comando: ${cmd}`);
+          errorLog(`[processStaticSticker] FFmpeg error: ${error.message}`);
+          errorLog(`[processStaticSticker] FFmpeg stderr: ${stderr}`);
           reject(
             new Error(
               `Erro ao processar figurinha estática: ${
@@ -138,7 +139,7 @@ export async function processStaticSticker(inputPath, metadata) {
         }
 
         if (!fs.existsSync(tempOutputPath)) {
-          console.error("[processStaticSticker] Arquivo de saída não criado. stderr:", stderr);
+          errorLog(`[processStaticSticker] Arquivo de saída não criado. stderr: ${stderr}`);
           reject(new Error("Erro ao processar figurinha estática: arquivo de saída não foi gerado pelo ffmpeg."));
           return;
         }
@@ -152,7 +153,7 @@ export async function processStaticSticker(inputPath, metadata) {
 
         resolve(finalPath);
       } catch (innerError) {
-        console.error("[processStaticSticker] Erro interno:", innerError.message);
+        errorLog(`[processStaticSticker] Erro interno: ${innerError.message}`);
         if (fs.existsSync(tempOutputPath)) {
           fs.unlinkSync(tempOutputPath);
         }
@@ -190,7 +191,7 @@ export async function processAnimatedSticker(inputPath, metadata) {
 
     return finalPath;
   } catch (err) {
-    console.error("[processAnimatedSticker] Erro:", err.message);
+    errorLog(`[processAnimatedSticker] Erro: ${err.message}`);
     throw new Error(`Erro ao processar sticker animado sem FFmpeg: ${err.message}`);
   }
 }
@@ -215,8 +216,8 @@ export async function processAnimatedGifToSticker(
     exec(cmd, async (error, _, stderr) => {
       try {
         if (error) {
-          console.error("[processAnimatedGifToSticker] FFmpeg error:", error.message);
-          console.error("[processAnimatedGifToSticker] FFmpeg stderr:", stderr);
+          errorLog(`[processAnimatedGifToSticker] FFmpeg error: ${error.message}`);
+          errorLog(`[processAnimatedGifToSticker] FFmpeg stderr: ${stderr}`);
           reject(
             new Error(
               `Erro ao processar figurinha animada: ${
@@ -312,8 +313,8 @@ export async function createSticker(paramsHandler) {
 
         exec(cmd, (error, _, stderr) => {
           if (error) {
-            console.error("[createSticker:image] FFmpeg error:", error.message);
-            console.error("[createSticker:image] FFmpeg stderr:", stderr);
+            errorLog(`[createSticker:image] FFmpeg error: ${error.message}`);
+            errorLog(`[createSticker:image] FFmpeg stderr: ${stderr}`);
             reject(new Error(`FFmpeg: ${stderr ? stderr.split("\n").slice(-3).join(" ") : error.message}`));
           } else {
             resolve();
@@ -376,8 +377,8 @@ export async function createSticker(paramsHandler) {
 
         exec(cmd, (error, _, stderr) => {
           if (error) {
-            console.error("[createSticker:video] FFmpeg error:", error.message);
-            console.error("[createSticker:video] FFmpeg stderr:", stderr);
+            errorLog(`[createSticker:video] FFmpeg error: ${error.message}`);
+            errorLog(`[createSticker:video] FFmpeg stderr: ${stderr}`);
             reject(new Error(`FFmpeg: ${stderr ? stderr.split("\n").slice(-3).join(" ") : error.message}`));
           } else {
             resolve();

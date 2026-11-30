@@ -28,69 +28,7 @@ import {
   isActiveOnlyAdmins,
 } from "./database.js";
 import { findCommandImport } from "./index.js";
-import { errorLog } from "./logger.js";
-import { obterAluguelDoGrupo, temAluguelAtivo } from "./aluguel.js";
-import { extractMessageLinks } from "./extractMessageLinks.js";
-import { isCommandBlocked } from "./commandBlockSystem.js";
-
-/**
- * Monta e envia a mensagem de status do aluguel para o grupo
- * (usada quando o aluguel do grupo está registrado e expirou)
- */
-async function enviarStatusAluguelDesativado({ remoteJid, socket, sendReply }) {
-  try {
-    const aluguel = obterAluguelDoGrupo(remoteJid);
-
-    // Busca nome do grupo
-    let nomeGrupo = "Grupo";
-    try {
-      const meta = await socket.groupMetadata(remoteJid);
-      nomeGrupo = meta?.subject || "Grupo";
-    } catch (_) {}
-
-    const sep = "━━━━━━━━━━━━━━━━━━";
-
-    if (!aluguel) {
-      // Grupo sem aluguel cadastrado
-      await sendReply(
-        `⚠️  *ALUGUEL STATUS*\n\n` +
-        `${sep}\n🔴 *SEM ALUGUEL*\n${sep}\n\n` +
-        `🪀 *${nomeGrupo}*\n` +
-        `🆔 *ID grupo:* ${remoteJid}\n` +
-        `💢 *Status:* 🔴 DESATIVADO\n` +
-        `${sep}\n\n` +
-        `💡 *Entre em contato com o dono do BoT*`
-      );
-      return;
-    }
-
-    // Grupo com aluguel expirado
-    await sendReply(
-      `⚠️  *ALUGUEL STATUS*\n\n` +
-      `${sep}\n🔴 *EXPIRADO*\n${sep}\n\n` +
-      `🪀 *${nomeGrupo}*\n` +
-      `🆔 *ID grupo:* ${remoteJid}\n` +
-      `🔑 *ID aluguel:* \`\`\`${aluguel.id}\`\`\`\n` +
-      `⏱️ *Contratado:* ${aluguel.duracao}\n` +
-      `📅 *Vencimento:* ${aluguel.expira}\n` +
-      `💢 *Status:* 🔴 EXPIRADO\n` +
-      `${sep}\n\n` +
-      `💡 *Entre em contato com o dono do BoT*`
-    );
-  } catch (_) {
-    await sendReply(
-      "⚠️ Este grupo está desativado! Entre em contato com o dono do bot para renovar o aluguel."
-    );
-  }
-}
-
-/**
- * Mensagem fixa e simples para grupo desativado manualmente via #off
- * (sem aluguel expirado envolvido).
- */
-async function enviarStatusOffDesativado({ sendReply }) {
-  await sendReply("🚫 DeadBoT está desativado neste grupo.");
-}
+import { errorLog, commandLog } from "./logger.js";
 
 /**
  * @param {CommandHandleProps} paramsHandler
@@ -100,6 +38,7 @@ export async function dynamicCommand(paramsHandler, startProcess) {
   const {
     commandName,
     fullMessage,
+    fullArgs,
     prefix,
     remoteJid,
     sendErrorReply,
@@ -117,23 +56,13 @@ export async function dynamicCommand(paramsHandler, startProcess) {
   // que recebem links como argumento (ex: #instagram <url>, #tiktok <url>).
   const { type, command } = await findCommandImport(commandName);
 
-  // Usuário bloqueado via #block: não executa nenhum comando reconhecido,
-  // em nenhum grupo. Checado antes de tudo, então nem entra no fluxo de
-  // permissão/anti-link/etc.
-  if (userLid && hasTypeAndCommand({ type, command }) && isCommandBlocked(userLid)) {
-    await sendReply("🚫 Usuário bloqueado para usar o DeadBoT");
-    return;
-  }
-
   // Se o bot reconhece o comando (ex: #instagram, #tiktok), não é link solto —
   // verifyPrefix é omitido aqui pois pode retornar false mesmo com prefixo válido.
   const isRecognizedCommand = hasTypeAndCommand({ type, command });
 
   // includeQuoted: false — anti-link só analisa o que a pessoa escreveu ela
   // mesma. Citar/responder uma mensagem que tem link não é enviar um link.
-  const messageHasLink =
-    isLink(fullMessage) ||
-    extractMessageLinks(webMessage?.message, { includeQuoted: false }).length > 0;
+  const messageHasLink = isLink(fullMessage);
 
   if (
     activeGroup &&
@@ -220,9 +149,7 @@ export async function dynamicCommand(paramsHandler, startProcess) {
     }
 
     if (!(await checkPermission({ type, ...paramsHandler }))) {
-      await sendErrorReply(
-        "Você não tem permissão para executar este comando!"
-      );
+      await sendReact("❌");
       return;
     }
 
@@ -230,45 +157,7 @@ export async function dynamicCommand(paramsHandler, startProcess) {
       isActiveOnlyAdmins(remoteJid) &&
       !(await isAdmin({ remoteJid, userLid, socket }))
     ) {
-      await sendWarningReply(
-        "Somente administradores podem executar comandos!"
-      );
-      return;
-    }
-  }
-
-  // Comandos liberados mesmo com grupo desativado ou aluguel expirado
-  const COMANDOS_LIBERADOS = ["on", "off", "get-group-id", "get-id", "key-id", "aluguel-status"];
-
-  // Bloqueia se: grupo desativado (#off) OU aluguel expirado
-  const _semAluguel = remoteJid?.endsWith("@g.us") && !temAluguelAtivo(remoteJid);
-
-  if (!isBotOwner({ userLid }) && (!activeGroup || _semAluguel)) {
-    if (
-      verifyPrefix(prefix, remoteJid) &&
-      hasTypeAndCommand({ type, command })
-    ) {
-      if (!COMANDOS_LIBERADOS.includes(command.name) && !COMANDOS_LIBERADOS.includes(commandName)) {
-        // ⭐ Se há aluguel registrado e ele expirou, mostra o status completo;
-        // caso contrário, o grupo foi desativado manualmente via #off.
-        const aluguel = obterAluguelDoGrupo(remoteJid);
-        const aluguelExpirado = !!aluguel && aluguel.expiraTimestamp <= Date.now();
-
-        if (aluguelExpirado) {
-          await enviarStatusAluguelDesativado({ remoteJid, socket, sendReply });
-        } else {
-          await enviarStatusOffDesativado({ sendReply });
-        }
-        return;
-      }
-
-      if (!(await checkPermission({ type, ...paramsHandler }))) {
-        await sendErrorReply(
-          "Você não tem permissão para executar este comando!"
-        );
-        return;
-      }
-    } else {
+      await sendReact("❌");
       return;
     }
   }
@@ -280,72 +169,28 @@ export async function dynamicCommand(paramsHandler, startProcess) {
   const groupPrefix = getPrefix(remoteJid);
 
   if (fullMessage === groupPrefix) {
-    await sendReact(BOT_EMOJI);
-    await sendReply(
-      `Este é meu prefixo! Use ${groupPrefix}menu para ver os comandos disponíveis!`
-    );
-
+    await sendReact("❓");
     return;
   }
 
   if (!hasTypeAndCommand({ type, command })) {
-    await sendWarningReply(
-      `Comando não encontrado! Use ${groupPrefix}menu para ver os comandos disponíveis!`
-    );
-
+    await sendReact("❓");
     return;
   }
 
   try {
+    commandLog(
+      `📝 Comando: ${command.name} | Usuário: ${userLid} | Grupo: ${remoteJid} | Args: ${fullArgs || "nenhum"}`
+    );
+
     await command.handle({
       ...paramsHandler,
       type,
       startProcess,
     });
   } catch (error) {
-    if (badMacHandler.handleError(error, `command:${command?.name}`)) {
-      await sendWarningReply(
-        "Erro temporário de sincronização. Tente novamente em alguns segundos."
-      );
-      return;
-    }
+    errorLog(`Erro ao executar comando ${command?.name}: ${error.message}`);
 
-    if (badMacHandler.isSessionError(error)) {
-      errorLog(
-        `Erro de sessão durante execução de comando ${command?.name}: ${error.message}`
-      );
-      await sendWarningReply(
-        "Erro de comunicação. Tente executar o comando novamente."
-      );
-      return;
-    }
-
-    if (error instanceof InvalidParameterError) {
-      await sendWarningReply(`Parâmetros inválidos! ${error.message}`);
-    } else if (error instanceof WarningError) {
-      await sendWarningReply(error.message);
-    } else if (error instanceof DangerError) {
-      await sendErrorReply(error.message);
-    } else if (error.isAxiosError) {
-      const messageText = error.response?.data?.message || error.message;
-      const url = error.config?.url || "URL não disponível";
-
-      const isSpiderAPIError = url.includes("api.spiderx.com.br");
-
-      await sendErrorReply(
-        `Ocorreu um erro ao executar uma chamada remota para ${
-          isSpiderAPIError ? "a Spider X API" : url
-        } no comando ${command.name}!
-      
-📄 *Detalhes*: ${messageText}`
-      );
-    } else {
-      errorLog("Erro ao executar comando", error);
-      await sendErrorReply(
-        `Ocorreu um erro ao executar o comando ${command.name}!
-      
-📄 *Detalhes*: ${error.message}`
-      );
-    }
+    await sendReact("❌");
   }
 }
