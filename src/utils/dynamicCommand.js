@@ -31,6 +31,68 @@ import {
 } from "./database.js";
 import { findCommandImport } from "./index.js";
 import { errorLog } from "./logger.js";
+import { obterAluguelDoGrupo, temAluguelAtivo } from "./aluguel.js";
+import { extractMessageLinks } from "./extractMessageLinks.js";
+import { isCommandBlocked } from "./commandBlockSystem.js";
+
+/**
+ * Monta e envia a mensagem de status do aluguel para o grupo
+ * (usada quando o aluguel do grupo está registrado e expirou)
+ */
+async function enviarStatusAluguelDesativado({ remoteJid, socket, sendReply }) {
+  try {
+    const aluguel = obterAluguelDoGrupo(remoteJid);
+
+    // Busca nome do grupo
+    let nomeGrupo = "Grupo";
+    try {
+      const meta = await socket.groupMetadata(remoteJid);
+      nomeGrupo = meta?.subject || "Grupo";
+    } catch (_) {}
+
+    const sep = "━━━━━━━━━━━━━━━━━━";
+
+    if (!aluguel) {
+      // Grupo sem aluguel cadastrado
+      await sendReply(
+        `⚠️  *ALUGUEL STATUS*\n\n` +
+        `${sep}\n🔴 *SEM ALUGUEL*\n${sep}\n\n` +
+        `🪀 *${nomeGrupo}*\n` +
+        `🆔 *ID grupo:* ${remoteJid}\n` +
+        `💢 *Status:* 🔴 DESATIVADO\n` +
+        `${sep}\n\n` +
+        `💡 *Entre em contato com o dono do BoT*`
+      );
+      return;
+    }
+
+    // Grupo com aluguel expirado
+    await sendReply(
+      `⚠️  *ALUGUEL STATUS*\n\n` +
+      `${sep}\n🔴 *EXPIRADO*\n${sep}\n\n` +
+      `🪀 *${nomeGrupo}*\n` +
+      `🆔 *ID grupo:* ${remoteJid}\n` +
+      `🔑 *ID aluguel:* \`\`\`${aluguel.id}\`\`\`\n` +
+      `⏱️ *Contratado:* ${aluguel.duracao}\n` +
+      `📅 *Vencimento:* ${aluguel.expira}\n` +
+      `💢 *Status:* 🔴 EXPIRADO\n` +
+      `${sep}\n\n` +
+      `💡 *Entre em contato com o dono do BoT*`
+    );
+  } catch (_) {
+    await sendReply(
+      "⚠️ Este grupo está desativado! Entre em contato com o dono do bot para renovar o aluguel."
+    );
+  }
+}
+
+/**
+ * Mensagem fixa e simples para grupo desativado manualmente via #off
+ * (sem aluguel expirado envolvido).
+ */
+async function enviarStatusOffDesativado({ sendReply }) {
+  await sendReply("🚫 DeadBoT está desativado neste grupo.");
+}
 
 /**
  * @param {CommandHandleProps} paramsHandler
@@ -53,54 +115,101 @@ export async function dynamicCommand(paramsHandler, startProcess) {
 
   const activeGroup = isActiveGroup(remoteJid);
 
-  if (activeGroup && isActiveAntiLinkGroup(remoteJid) && isLink(fullMessage)) {
+  // Busca o comando ANTES do anti-link para não punir comandos legítimos
+  // que recebem links como argumento (ex: #instagram <url>, #tiktok <url>).
+  const { type, command } = await findCommandImport(commandName);
+
+  // Usuário bloqueado via #block: não executa nenhum comando reconhecido,
+  // em nenhum grupo. Checado antes de tudo, então nem entra no fluxo de
+  // permissão/anti-link/etc.
+  if (userLid && hasTypeAndCommand({ type, command }) && isCommandBlocked(userLid)) {
+    await sendReply("🚫 Usuário bloqueado para usar o DeadBoT");
+    return;
+  }
+
+  // Se o bot reconhece o comando (ex: #instagram, #tiktok), não é link solto —
+  // verifyPrefix é omitido aqui pois pode retornar false mesmo com prefixo válido.
+  const isRecognizedCommand = hasTypeAndCommand({ type, command });
+
+  // includeQuoted: false — anti-link só analisa o que a pessoa escreveu ela
+  // mesma. Citar/responder uma mensagem que tem link não é enviar um link.
+  const messageHasLink =
+    isLink(fullMessage) ||
+    extractMessageLinks(webMessage?.message, { includeQuoted: false }).length > 0;
+
+  if (
+    activeGroup &&
+    isActiveAntiLinkGroup(remoteJid) &&
+    messageHasLink &&
+    !isRecognizedCommand
+  ) {
     if (!userLid) {
       return;
     }
 
     if (!(await isAdmin({ remoteJid, userLid, socket }))) {
-      await socket.groupParticipantsUpdate(remoteJid, [userLid], "remove");
+      // Marca a remoção como automatizada ANTES de remover, no mesmo padrão
+      // do sistema de lista negra — garante que o EXIT2 nunca dispare
+      // mensagem de "saída voluntária" para esse ban.
+      global.removedByAdmin ??= new Set();
+      global.removedByAdmin.add(userLid);
+      setTimeout(() => {
+        global.removedByAdmin.delete(userLid);
+      }, 15000);
 
-      await sendReply(
-        "Anti-link ativado! Você foi removido por enviar um link!"
-      );
+      try {
+        await socket.groupParticipantsUpdate(remoteJid, [userLid], "remove");
+      } catch (error) {
+        errorLog(`[ANTILINK] Erro ao remover usuário: ${error.message}`);
+      }
 
-      await socket.sendMessage(remoteJid, {
-        delete: {
-          remoteJid,
-          fromMe: false,
-          id: webMessage.key.id,
-          participant: webMessage.key.participant,
-        },
-      });
+      try {
+        await sendReply(
+          "Anti-link ativado! Você foi removido por enviar um link!"
+        );
+      } catch (error) {
+        errorLog(`[ANTILINK] Erro ao enviar mensagem de aviso: ${error.message}`);
+      }
+
+      try {
+        await socket.sendMessage(remoteJid, {
+          delete: {
+            remoteJid,
+            fromMe: false,
+            id: webMessage.key.id,
+            participant: webMessage.key.participant,
+          },
+        });
+      } catch (error) {
+        errorLog(`[ANTILINK] Erro ao apagar mensagem: ${error.message}`);
+      }
 
       return;
     }
   }
 
-  if (activeGroup && isActiveAutoStickerGroup(remoteJid)) {
-    const processed = await processAutoSticker(paramsHandler);
+  if (
+  activeGroup &&
+  isActiveAutoStickerGroup(remoteJid) &&
+  command?.name !== "sticker-audio"
+) {
+  const processed = await processAutoSticker(paramsHandler);
 
-    if (processed) {
-      return;
-    }
-  }
-
-  const { type, command } = await findCommandImport(commandName);
-
-  if (ONLY_GROUP_ID && ONLY_GROUP_ID !== remoteJid) {
+  if (processed) {
     return;
   }
+}
+
+  if (ONLY_GROUP_ID && ONLY_GROUP_ID !== remoteJid) {
+  return;
+}
+
 
   if (activeGroup) {
     if (
       !verifyPrefix(prefix, remoteJid) ||
       !hasTypeAndCommand({ type, command })
     ) {
-      if (verifyPrefix(prefix, remoteJid) && !hasTypeAndCommand({ type, command })) {
-        await sendReact("⁉");
-      }
-
       if (isActiveAutoResponderGroup(remoteJid)) {
         const response = getAutoResponderResponse(fullMessage);
 
@@ -138,15 +247,28 @@ export async function dynamicCommand(paramsHandler, startProcess) {
     }
   }
 
-  if (!isBotOwner({ userLid }) && !activeGroup) {
+  // Comandos liberados mesmo com grupo desativado ou aluguel expirado
+  const COMANDOS_LIBERADOS = ["on", "off", "get-group-id", "get-id", "key-id", "aluguel-status"];
+
+  // Bloqueia se: grupo desativado (#off) OU aluguel expirado
+  const _semAluguel = remoteJid?.endsWith("@g.us") && !temAluguelAtivo(remoteJid);
+
+  if (!isBotOwner({ userLid }) && (!activeGroup || _semAluguel)) {
     if (
       verifyPrefix(prefix, remoteJid) &&
       hasTypeAndCommand({ type, command })
     ) {
-      if (command.name !== "on") {
-        await sendWarningReply(
-          "Este grupo está desativado! Peça para o dono do grupo ativar o bot!"
-        );
+      if (!COMANDOS_LIBERADOS.includes(command.name) && !COMANDOS_LIBERADOS.includes(commandName)) {
+        // ⭐ Se há aluguel registrado e ele expirou, mostra o status completo;
+        // caso contrário, o grupo foi desativado manualmente via #off.
+        const aluguel = obterAluguelDoGrupo(remoteJid);
+        const aluguelExpirado = !!aluguel && aluguel.expiraTimestamp <= Date.now();
+
+        if (aluguelExpirado) {
+          await enviarStatusAluguelDesativado({ remoteJid, socket, sendReply });
+        } else {
+          await enviarStatusOffDesativado({ sendReply });
+        }
         return;
       }
 
@@ -177,6 +299,10 @@ export async function dynamicCommand(paramsHandler, startProcess) {
   }
 
   if (!hasTypeAndCommand({ type, command })) {
+    await sendWarningReply(
+      `Comando não encontrado! Use ${groupPrefix}menu para ver os comandos disponíveis!`
+    );
+
     return;
   }
 

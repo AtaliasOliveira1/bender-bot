@@ -10,6 +10,49 @@ import path from "node:path";
 import { BOT_EMOJI, BOT_NAME, TEMP_DIR } from "../config.js";
 import { getRandomName, getRandomNumber, getUserName } from "../utils/index.js";
 
+// Garante que a pasta temporária existe antes de qualquer operação de escrita.
+function ensureTempDir() {
+  if (!fs.existsSync(TEMP_DIR)) {
+    fs.mkdirSync(TEMP_DIR, { recursive: true });
+  }
+}
+
+/**
+ * Mede a duração REAL de um vídeo decodificando-o com ffmpeg, em vez de
+ * confiar na metadata do container (que pode vir incorreta em vídeos
+ * baixados de redes sociais como Twitter/X, Instagram, TikTok etc.).
+ *
+ * O ffmpeg decodifica o arquivo até o fim e imprime o tempo decodificado
+ * real (baseado nos frames de fato) na última linha de progresso — o mesmo
+ * valor que o player do WhatsApp mostra ao tocar o vídeo.
+ *
+ * @param {string} filePath
+ * @returns {Promise<number|null>} duração em segundos (arredondada) ou null se não foi possível medir
+ */
+function getActualVideoDuration(filePath) {
+  return new Promise((resolve) => {
+    const cmd = `ffmpeg -i "${filePath}" -f null - 2>&1`;
+
+    exec(cmd, { maxBuffer: 1024 * 1024 * 10 }, (error, stdout, stderr) => {
+      const output = `${stdout || ""}${stderr || ""}${error?.message || ""}`;
+
+      const matches = [
+        ...output.matchAll(/time=(\d+):(\d+):(\d+(?:\.\d+)?)/g),
+      ];
+
+      if (!matches.length) {
+        resolve(null);
+        return;
+      }
+
+      const [, h, m, s] = matches[matches.length - 1];
+      const totalSeconds = Number(h) * 3600 + Number(m) * 60 + Number(s);
+
+      resolve(Number.isFinite(totalSeconds) ? Math.round(totalSeconds) : null);
+    });
+  });
+}
+
 export async function addStickerMetadata(media, metadata) {
   const tmpFileIn = getRandomName("webp");
   const tmpFileOut = getRandomName("webp");
@@ -18,22 +61,10 @@ export async function addStickerMetadata(media, metadata) {
 
   const img = new webp.Image();
 
-  const formattedDate = metadata.creationDate 
-    ? new Date(metadata.creationDate).toLocaleDateString('pt-BR')
-    : new Date().toLocaleDateString('pt-BR');
-
-  const packName = metadata.groupName
-    ? `👤 ${metadata.username} 📅 ${formattedDate}`
-    : `👤 ${metadata.username} 📅 ${formattedDate}`;
-
-  const publisher = metadata.groupName
-    ? `🤖 ${metadata.botName} 👥 ${metadata.groupName}`
-    : `🤖 ${metadata.botName}`;
-
   const json = {
     "sticker-pack-id": `${getRandomNumber(10_000, 99_999)}`,
-    "sticker-pack-name": packName,
-    "sticker-pack-publisher": publisher,
+    "sticker-pack-name": metadata.username,
+    "sticker-pack-publisher": metadata.botName,
     emojis: metadata.categories ? metadata.categories : [""],
   };
 
@@ -46,10 +77,26 @@ export async function addStickerMetadata(media, metadata) {
   const exif = Buffer.concat([exifAttr, jsonBuff]);
   exif.writeUIntLE(jsonBuff.length, 14, 4);
 
-  await img.load(tmpFileIn);
+  try {
+    await img.load(tmpFileIn);
+  } catch (loadError) {
+    console.error("[addStickerMetadata] Falha ao carregar webp:", loadError.message);
+    if (fs.existsSync(tmpFileIn)) {
+      await fs.promises.unlink(tmpFileIn);
+    }
+    throw new Error(`Erro ao carregar imagem webp para metadata: ${loadError.message}`);
+  }
+
   await fs.promises.unlink(tmpFileIn);
   img.exif = exif;
-  await img.save(tmpFileOut);
+
+  try {
+    await img.save(tmpFileOut);
+  } catch (saveError) {
+    console.error("[addStickerMetadata] Falha ao salvar webp:", saveError.message);
+    throw new Error(`Erro ao salvar imagem webp com metadata: ${saveError.message}`);
+  }
+
   return tmpFileOut;
 }
 
@@ -67,16 +114,32 @@ export async function isAnimatedSticker(filePath) {
 }
 
 export async function processStaticSticker(inputPath, metadata) {
+  ensureTempDir();
+
   return new Promise((resolve, reject) => {
     const tempOutputPath = path.resolve(TEMP_DIR, getRandomName("webp"));
 
-    const cmd = `ffmpeg -i "${inputPath}" -vf "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2" -f webp -quality 90 "${tempOutputPath}"`;
+    const cmd = `ffmpeg -y -i "${inputPath}" -vf "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000" -f webp -quality 90 "${tempOutputPath}"`;
 
-    exec(cmd, async (error, _, stderr) => {
+    exec(cmd, async (error, stdout, stderr) => {
       try {
         if (error) {
-          console.error("FFmpeg error:", stderr);
-          reject(new Error("Erro ao processar figurinha estática."));
+          console.error("[processStaticSticker] Comando:", cmd);
+          console.error("[processStaticSticker] FFmpeg error:", error.message);
+          console.error("[processStaticSticker] FFmpeg stderr:", stderr);
+          reject(
+            new Error(
+              `Erro ao processar figurinha estática: ${
+                stderr ? stderr.split("\n").slice(-3).join(" ") : error.message
+              }`
+            )
+          );
+          return;
+        }
+
+        if (!fs.existsSync(tempOutputPath)) {
+          console.error("[processStaticSticker] Arquivo de saída não criado. stderr:", stderr);
+          reject(new Error("Erro ao processar figurinha estática: arquivo de saída não foi gerado pelo ffmpeg."));
           return;
         }
 
@@ -88,11 +151,12 @@ export async function processStaticSticker(inputPath, metadata) {
         }
 
         resolve(finalPath);
-      } catch (error) {
+      } catch (innerError) {
+        console.error("[processStaticSticker] Erro interno:", innerError.message);
         if (fs.existsSync(tempOutputPath)) {
           fs.unlinkSync(tempOutputPath);
         }
-        reject(error);
+        reject(innerError);
       }
     });
   });
@@ -103,22 +167,10 @@ export async function processAnimatedSticker(inputPath, metadata) {
     const img = new webp.Image();
     await img.load(inputPath);
 
-    const formattedDate = metadata.creationDate 
-      ? new Date(metadata.creationDate).toLocaleDateString('pt-BR')
-      : new Date().toLocaleDateString('pt-BR');
-
-    const packName = metadata.groupName
-      ? `👤 ${metadata.username} 📅 ${formattedDate}`
-      : `👤 ${metadata.username} 📅 ${formattedDate}`;
-
-    const publisher = metadata.groupName
-      ? `🤖 ${metadata.botName} 👥 ${metadata.groupName}`
-      : `🤖 ${metadata.botName}`;
-
     const json = {
       "sticker-pack-id": `${getRandomNumber(10_000, 99_999)}`,
-      "sticker-pack-name": packName,
-      "sticker-pack-publisher": publisher,
+      "sticker-pack-name": metadata.username,
+      "sticker-pack-publisher": metadata.botName,
       emojis: metadata.categories ? metadata.categories : [""],
     };
 
@@ -138,22 +190,40 @@ export async function processAnimatedSticker(inputPath, metadata) {
 
     return finalPath;
   } catch (err) {
-    console.log("Erro node-webpmux:", err);
-    throw new Error("Erro ao processar sticker animado sem FFmpeg.");
+    console.error("[processAnimatedSticker] Erro:", err.message);
+    throw new Error(`Erro ao processar sticker animado sem FFmpeg: ${err.message}`);
   }
 }
 
-export async function processAnimatedGifToSticker(inputPath, metadata) {
+export async function processAnimatedGifToSticker(
+  inputPath,
+  metadata,
+  { fps = 15, size = 350, outputSize = size, quality = 8 } = {}
+) {
+  ensureTempDir();
+
   return new Promise((resolve, reject) => {
     const tempOutputPath = path.resolve(TEMP_DIR, getRandomName("webp"));
 
-    const cmd = `ffmpeg -y -i "${inputPath}" -vf "scale=350:350,fps=15" -c:v libwebp -loop 0 -quality 8 -compression_level 6 -method 6 -preset picture -an -f webp "${tempOutputPath}"`;
+    const filter =
+      outputSize === size
+        ? `scale=${size}:${size},fps=${fps}`
+        : `fps=${fps},scale=${size}:${size},scale=${outputSize}:${outputSize}`;
+
+    const cmd = `ffmpeg -y -i "${inputPath}" -vf "${filter}" -c:v libwebp -loop 0 -quality ${quality} -compression_level 6 -method 6 -preset picture -an -f webp "${tempOutputPath}"`;
 
     exec(cmd, async (error, _, stderr) => {
       try {
         if (error) {
-          console.error("FFmpeg error:", stderr);
-          reject(new Error("Erro ao processar figurinha animada."));
+          console.error("[processAnimatedGifToSticker] FFmpeg error:", error.message);
+          console.error("[processAnimatedGifToSticker] FFmpeg stderr:", stderr);
+          reject(
+            new Error(
+              `Erro ao processar figurinha animada: ${
+                stderr ? stderr.split("\n").slice(-3).join(" ") : error.message
+              }`
+            )
+          );
           return;
         }
 
@@ -165,17 +235,17 @@ export async function processAnimatedGifToSticker(inputPath, metadata) {
         }
 
         resolve(finalPath);
-      } catch (error) {
+      } catch (innerError) {
         if (fs.existsSync(tempOutputPath)) {
           fs.unlinkSync(tempOutputPath);
         }
-        reject(error);
+        reject(innerError);
       }
     });
   });
 }
 
-export async function createSticker(paramsHandler, authorName = null) {
+export async function createSticker(paramsHandler) {
   const {
     isImage,
     isVideo,
@@ -188,13 +258,25 @@ export async function createSticker(paramsHandler, authorName = null) {
     getGroupName,
   } = paramsHandler;
 
-  const groupName = isGroup ? await getGroupName() : null;
+  ensureTempDir();
+
+  // Busca nome do grupo se disponível
+  let groupName = "";
+  if (isGroup && typeof getGroupName === "function") {
+    try {
+      groupName = (await getGroupName()) || "";
+    } catch (_) {
+      groupName = "";
+    }
+  }
+
+  const username = getUserName(webMessage, userLid);
 
   const metadata = {
-    username: authorName || getUserName(webMessage, userLid),
-    botName: `${BOT_EMOJI} ${BOT_NAME}`,
-    groupName: groupName,
-    creationDate: Date.now(),
+    username: isGroup && groupName
+      ? `⚙️ Criada por: ${username}\n🪀 Grupo: ${groupName}\n💚 By`
+      : `⚙️ Criada por: ${username}\n💚 By`,
+    botName: BOT_NAME,
   };
 
   const outputTempPath = path.resolve(TEMP_DIR, getRandomName("webp"));
@@ -204,14 +286,17 @@ export async function createSticker(paramsHandler, authorName = null) {
     if (isImage) {
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
-          inputPath = await downloadImage(webMessage, getRandomName());
+          const downloaded = await downloadImage(webMessage, getRandomName());
+
+          if (!downloaded || !fs.existsSync(downloaded)) {
+            throw new Error(
+              "downloadImage retornou vazio ou o arquivo não existe no disco",
+            );
+          }
+
+          inputPath = downloaded;
           break;
         } catch (downloadError) {
-          console.error(
-            `Tentativa ${attempt} de download de imagem falhou:`,
-            downloadError.message,
-          );
-
           if (attempt === 3) {
             throw new Error(
               `Falha ao baixar imagem após 3 tentativas: ${downloadError.message}`,
@@ -223,12 +308,13 @@ export async function createSticker(paramsHandler, authorName = null) {
       }
 
       await new Promise((resolve, reject) => {
-        const cmd = `ffmpeg -i "${inputPath}" -vf "scale=512:512:force_original_aspect_ratio=decrease" -f webp -quality 90 "${outputTempPath}"`;
+        const cmd = `ffmpeg -y -i "${inputPath}" -vf "scale=512:512:force_original_aspect_ratio=decrease" -f webp -quality 90 "${outputTempPath}"`;
 
         exec(cmd, (error, _, stderr) => {
           if (error) {
-            console.error("FFmpeg error:", stderr);
-            reject(error);
+            console.error("[createSticker:image] FFmpeg error:", error.message);
+            console.error("[createSticker:image] FFmpeg stderr:", stderr);
+            reject(new Error(`FFmpeg: ${stderr ? stderr.split("\n").slice(-3).join(" ") : error.message}`));
           } else {
             resolve();
           }
@@ -237,14 +323,17 @@ export async function createSticker(paramsHandler, authorName = null) {
     } else if (isVideo) {
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {
-          inputPath = await downloadVideo(webMessage, getRandomName());
+          const downloaded = await downloadVideo(webMessage, getRandomName());
+
+          if (!downloaded || !fs.existsSync(downloaded)) {
+            throw new Error(
+              "downloadVideo retornou vazio ou o arquivo não existe no disco",
+            );
+          }
+
+          inputPath = downloaded;
           break;
         } catch (downloadError) {
-          console.error(
-            `Tentativa ${attempt} de download de vídeo falhou:`,
-            downloadError.message,
-          );
-
           if (attempt === 3) {
             throw new Error(
               `Falha ao baixar vídeo após 3 tentativas. Problema de conexão com WhatsApp.`,
@@ -256,10 +345,22 @@ export async function createSticker(paramsHandler, authorName = null) {
       }
 
       const maxDuration = 10;
-      const seconds =
-        webMessage.message?.videoMessage?.seconds ||
-        webMessage.message?.extendedTextMessage?.contextInfo?.quotedMessage
-          ?.videoMessage?.seconds;
+
+      // A duração do WhatsApp (videoMessage.seconds) reflete o cabeçalho do
+      // arquivo no momento em que ele foi ENVIADO. Em vídeos baixados de
+      // redes sociais (Twitter/X, etc.) esse valor às vezes vem incorreto,
+      // herdado da fonte original — mesmo o vídeo tocando certinho em poucos
+      // segundos. Por isso medimos a duração real decodificando o próprio
+      // arquivo que acabou de ser baixado.
+      let seconds = await getActualVideoDuration(inputPath);
+
+      if (!seconds) {
+        // Fallback: metadata do WhatsApp, caso o ffmpeg não consiga medir
+        seconds =
+          webMessage.message?.videoMessage?.seconds ||
+          webMessage.message?.extendedTextMessage?.contextInfo?.quotedMessage
+            ?.videoMessage?.seconds;
+      }
 
       if (!seconds || seconds > maxDuration) {
         if (inputPath && fs.existsSync(inputPath)) {
@@ -275,8 +376,9 @@ export async function createSticker(paramsHandler, authorName = null) {
 
         exec(cmd, (error, _, stderr) => {
           if (error) {
-            console.error("FFmpeg error:", stderr);
-            reject(error);
+            console.error("[createSticker:video] FFmpeg error:", error.message);
+            console.error("[createSticker:video] FFmpeg stderr:", stderr);
+            reject(new Error(`FFmpeg: ${stderr ? stderr.split("\n").slice(-3).join(" ") : error.message}`));
           } else {
             resolve();
           }
@@ -303,11 +405,6 @@ export async function createSticker(paramsHandler, authorName = null) {
         await sendStickerFromFile(stickerPath, true);
         break;
       } catch (stickerError) {
-        console.error(
-          `Tentativa ${attempt} de envio de sticker falhou:`,
-          stickerError.message,
-        );
-
         if (attempt === 3) {
           throw new Error(
             `Falha ao enviar figurinha após 3 tentativas: ${stickerError.message}`,
@@ -355,13 +452,58 @@ export async function createSticker(paramsHandler, authorName = null) {
   }
 }
 
+/**
+ * Mídia de visualização única recebida diretamente (não citada).
+ * Essas mídias nunca devem virar figurinha sozinhas: só com #s / #revelar.
+ */
+function isDirectViewOnce(webMessage) {
+  const raw = webMessage?.message;
+
+  if (!raw) {
+    return false;
+  }
+
+  const message = raw.ephemeralMessage?.message ?? raw;
+
+  if (
+    message.viewOnceMessage ||
+    message.viewOnceMessageV2 ||
+    message.viewOnceMessageV2Extension
+  ) {
+    return true;
+  }
+
+  return Boolean(
+    message.imageMessage?.viewOnce ||
+      message.videoMessage?.viewOnce ||
+      message.audioMessage?.viewOnce,
+  );
+}
+
 export async function processAutoSticker(paramsHandler) {
-  const { isImage, isVideo, sendSuccessReact, webMessage } = paramsHandler;
+  const {
+    isImage,
+    isVideo,
+    sendSuccessReact,
+    fullMessage,
+    webMessage,
+  } = paramsHandler;
 
-  const isDirectImage = !!webMessage?.message?.imageMessage;
-  const isDirectVideo = !!webMessage?.message?.videoMessage;
+  if (!isImage && !isVideo) {
+    return false;
+  }
 
-  if (!isDirectImage && !isDirectVideo) {
+  // Visualização única nunca vira figurinha automática
+  if (isDirectViewOnce(webMessage)) {
+    return false;
+  }
+
+  // Se existe texto junto da mídia, não transforma em figurinha
+  if (
+    fullMessage &&
+    fullMessage !== "#auto-command" &&
+    fullMessage.trim() !== ""
+  ) {
     return false;
   }
 
@@ -371,7 +513,6 @@ export async function processAutoSticker(paramsHandler) {
 
     return true;
   } catch (error) {
-    console.error("Erro no processamento automático de sticker:", error);
     return false;
   }
 }
