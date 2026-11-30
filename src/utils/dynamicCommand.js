@@ -21,10 +21,8 @@ import {
 import { processAutoSticker } from "../services/sticker.js";
 import { badMacHandler } from "./badMacHandler.js";
 import {
-  getAutoResponderResponse,
   getPrefix,
   isActiveAntiLinkGroup,
-  isActiveAutoResponderGroup,
   isActiveAutoStickerGroup,
   isActiveGroup,
   isActiveOnlyAdmins,
@@ -210,14 +208,6 @@ export async function dynamicCommand(paramsHandler, startProcess) {
       !verifyPrefix(prefix, remoteJid) ||
       !hasTypeAndCommand({ type, command })
     ) {
-      if (isActiveAutoResponderGroup(remoteJid)) {
-        const response = getAutoResponderResponse(fullMessage);
-
-        if (response) {
-          await sendReply(response);
-        }
-      }
-
       if (fullMessage.toLocaleLowerCase().includes("prefixo")) {
         await sendReact(BOT_EMOJI);
         const groupPrefix = getPrefix(remoteJid);

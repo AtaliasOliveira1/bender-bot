@@ -127,7 +127,7 @@ function getYoutubeVideoId(search) {
 export default {
   name: "sticker-audio",
   description: "Envia uma figurinha com áudio.",
-  commands: ["stickeraudio", "audiosticker"],
+  commands: ["sa", "audiosticker"],
   usage: `Envie uma imagem com a legenda ${PREFIX}stickeraudio Evidências ou ${PREFIX}stickeraudio https://youtu.be/mW8o_WDL91o. Os mesmos comandos funcionam ao responder a uma figurinha.
 Use só ${PREFIX}stickeraudio na legenda se a imagem responder a um áudio. Também dá para enviar ou responder a um vídeo com som (até ${MAX_VIDEO_SECONDS} segundos).`,
   /**

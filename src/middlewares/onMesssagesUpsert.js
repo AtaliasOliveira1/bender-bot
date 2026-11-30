@@ -75,13 +75,6 @@ export async function onMessagesUpsert({ socket, messages, startProcess }) {
           commonFunctions: null,
         });
 
-        await onGroupParticipantsUpdate({
-          data: webMessage.messageStubParameters[0],
-          remoteJid: webMessage.key.remoteJid,
-          socket,
-          action,
-        });
-
         return;
       }
       if (
